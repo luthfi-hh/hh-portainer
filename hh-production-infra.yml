@@ -1,0 +1,315 @@
+services:
+  # ============================================================================
+  # hh-felidae specific services
+  # ============================================================================
+
+  felidae-redis:
+    image: redis:7.2-alpine
+    container_name: hh-production-felidae-redis
+    command: redis-server --requirepass pass1234
+    restart: unless-stopped
+    ports:
+      - "26370:6379"
+    volumes:
+      - hh_production_felidae_redis_data:/data
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "pass1234", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  growthbook-postgres:
+    image: postgres:17
+    container_name: hh-production-growthbook-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: pass1234
+      POSTGRES_DB: growthbook
+    volumes:
+      - hh_production_growthbook_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "25432:5432"
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root -d growthbook"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tiger-postgres:
+    image: postgres:17
+    container_name: hh-production-tiger-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: pass1234
+      POSTGRES_DB: tigerdb
+    volumes:
+      - hh_production_tiger_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "25433:5432"
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root -d tigerdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # hh-lion specific services
+  # ============================================================================
+
+  lion-redis:
+    image: redis:7.2-alpine
+    container_name: hh-production-lion-redis
+    restart: unless-stopped
+    ports:
+      - "26379:6379"
+    volumes:
+      - hh_production_lion_redis_data:/data
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2024-01-18T22-51-28Z
+    container_name: hh-production-minio
+    restart: unless-stopped
+    ports:
+      - "29100:9000"
+      - "29001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    volumes:
+      - hh_production_minio_data:/data
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:RELEASE.2024-01-16T16-06-34Z
+    container_name: hh-production-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin;
+      /usr/bin/mc mb --ignore-existing myminio/mlflow;
+      /usr/bin/mc mb --ignore-existing myminio/data;
+      exit 0;
+      "
+    networks:
+      - hh-production-infra-net
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.7.0
+    container_name: hh-production-mlflow
+    restart: unless-stopped
+    depends_on:
+      minio:
+        condition: service_healthy
+    ports:
+      - "25000:5000"
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+    command: >
+      mlflow server
+      --backend-store-uri sqlite:///mlflow.db
+      --default-artifact-root s3://mlflow/artifacts
+      --host 0.0.0.0
+    volumes:
+      - hh_production_mlflow_data:/mlflow
+    networks:
+      - hh-production-infra-net
+
+  tei:
+    platform: linux/amd64
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.5
+    container_name: hh-production-tei
+    restart: unless-stopped
+    command:
+      - --model-id=sentence-transformers/all-MiniLM-L6-v2
+      - --max-batch-requests=32
+    ports:
+      - "28080:80"
+    networks:
+      - hh-production-infra-net
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  # ============================================================================
+  # Shared services for both hh-felidae and hh-lion
+  # ============================================================================
+
+  kafka:
+    image: bitnami/kafka:latest
+    container_name: hh-production-kafka
+    restart: unless-stopped
+    ports:
+      - "29092:9092"
+    environment:
+      - KAFKA_CFG_NODE_ID=1
+      - KAFKA_CFG_PROCESS_ROLES=controller,broker
+      - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=1@kafka:29093
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:29092,CONTROLLER://:29093,EXTERNAL://:9092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:29092,EXTERNAL://devbox:29092
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_CFG_TRANSACTION_STATE_LOG_MIN_ISR=1
+      - KAFKA_KRAFT_CLUSTER_ID=hhproductionkraftcluster001
+    volumes:
+      - hh_production_kafka_data:/bitnami/kafka
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/29092'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    container_name: hh-production-schema-registry
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "28081:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: "kafka:29092"
+      SCHEMA_REGISTRY_LISTENERS: "http://0.0.0.0:8081"
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/subjects || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  akhq:
+    image: tchiotludo/akhq:latest
+    container_name: hh-production-akhq
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "28088:8080"
+    environment:
+      AKHQ_CONFIGURATION: |
+        akhq:
+          connections:
+            production-local:
+              properties:
+                bootstrap.servers: "kafka:29092"
+    networks:
+      - hh-production-infra-net
+
+  opensearch:
+    image: opensearchproject/opensearch:latest
+    container_name: hh-production-opensearch
+    restart: unless-stopped
+    environment:
+      - cluster.name=hh-production-opensearch-cluster
+      - node.name=hh-production-opensearch
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=P@ss1234!!
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - hh_production_opensearch_data:/usr/share/opensearch/data
+    ports:
+      - "29200:9200"
+      - "29600:9600"
+    networks:
+      - hh-production-infra-net
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:latest
+    container_name: hh-production-opensearch-dashboards
+    restart: unless-stopped
+    depends_on:
+      - opensearch
+    ports:
+      - "25601:5601"
+    environment:
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+    networks:
+      - hh-production-infra-net
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.5.2.47
+    container_name: hh-production-clickhouse
+    restart: unless-stopped
+    ports:
+      - "28123:8123"
+      - "29000:9000"
+    environment:
+      CLICKHOUSE_DB: google_analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: pass1234
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - hh_production_clickhouse_data:/var/lib/clickhouse
+      - hh_production_clickhouse_logs:/var/log/clickhouse-server
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    networks:
+      - hh-production-infra-net
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  hh_production_felidae_redis_data:
+  hh_production_growthbook_postgres_data:
+  hh_production_tiger_postgres_data:
+  hh_production_lion_redis_data:
+  hh_production_minio_data:
+  hh_production_mlflow_data:
+  hh_production_kafka_data:
+  hh_production_opensearch_data:
+  hh_production_clickhouse_data:
+  hh_production_clickhouse_logs:
+
+networks:
+  hh-production-infra-net:
+    driver: bridge
