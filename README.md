@@ -21,8 +21,13 @@ Ubuntu laptop: devbox
 
 | Stack | Compose file | Purpose |
 |---|---|---|
-| `hh-engineering-infra` | `stacks/hh-engineering-infra/docker-compose.yml` | Engineering/local staging-like services |
-| `hh-production-infra` | `stacks/hh-production-infra/docker-compose.yml` | Production-like local services with separate data |
+| `hh-engineering-infra` | `hh-engineering-infra.yml` | Engineering/local staging-like services |
+| `hh-production-infra` | `hh-production-infra.yml` | Production-like local services with separate data |
+
+The repo also includes Mac-side app env files:
+
+- `hh-engineering.env`
+- `hh-production.env`
 
 ## Services
 
@@ -79,8 +84,8 @@ Create the engineering stack:
 ```text
 Name: hh-engineering-infra
 Repository URL: <your repo URL>
-Repository reference: refs/heads/main
-Compose path: stacks/hh-engineering-infra/docker-compose.yml
+Repository reference: refs/heads/<branch>
+Compose path: hh-engineering-infra.yml
 ```
 
 Create the production-like stack:
@@ -88,29 +93,31 @@ Create the production-like stack:
 ```text
 Name: hh-production-infra
 Repository URL: <your repo URL>
-Repository reference: refs/heads/main
-Compose path: stacks/hh-production-infra/docker-compose.yml
+Repository reference: refs/heads/<branch>
+Compose path: hh-production-infra.yml
 ```
 
-For Git-based Portainer stacks, edit the compose files in this repository, then redeploy from Portainer.
+Use the branch that contains the stack definition you want Portainer to deploy, for example `refs/heads/master` or `refs/heads/main`.
+
+For Git-based Portainer stacks, edit the compose files in this repository, push the change, then redeploy from Portainer.
 
 ## Mac app env files
 
-Example env files are in:
+Use the root-level env files as the source of truth for Mac apps:
 
 ```text
-env/hh-engineering.env.example
-env/hh-production.env.example
+hh-engineering.env
+hh-production.env
 ```
 
-Copy the relevant values into each project app's `.env`.
+Copy the relevant values into each project app's `.env`, depending on whether it should target engineering or production-like local infra.
 
 ## Important Kafka note
 
-Kafka uses `devbox` in `KAFKA_CFG_ADVERTISED_LISTENERS`:
+Kafka uses `devbox` in `KAFKA_ADVERTISED_LISTENERS`:
 
 ```yaml
-KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:29092,EXTERNAL://devbox:19092
+KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:29092,EXTERNAL://devbox:19092
 ```
 
 This must match a hostname your Mac can resolve. Otherwise, the app may connect to Kafka initially but fail after Kafka returns broker metadata.
@@ -162,6 +169,13 @@ Check containers on Ubuntu:
 
 ```bash
 docker ps
+```
+
+Validate the compose files locally:
+
+```bash
+docker compose -f hh-engineering-infra.yml config
+docker compose -f hh-production-infra.yml config
 ```
 
 Check logs:

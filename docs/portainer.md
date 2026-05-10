@@ -13,9 +13,11 @@ Stacks → Add stack → Git repository
 Use these compose paths:
 
 ```text
-stacks/hh-engineering-infra/docker-compose.yml
-stacks/hh-production-infra/docker-compose.yml
+hh-engineering-infra.yml
+hh-production-infra.yml
 ```
+
+Set the repository reference to the branch you want Portainer to deploy, for example `refs/heads/main`.
 
 ## Updating stacks
 
